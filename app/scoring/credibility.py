@@ -43,7 +43,7 @@ def recency_score(published_date: str | None) -> tuple[float, float]:
     try:
         for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d", "%Y/%m/%d", "%B %d, %Y"):
             try:
-                dt = datetime.strptime(published_date[:len(fmt) + 2].strip(), fmt)
+                dt = datetime.strptime(published_date.strip(), fmt)
                 break
             except ValueError:
                 continue
@@ -70,11 +70,10 @@ async def citation_count_score(title: str) -> float:
                 "https://api.semanticscholar.org/graph/v1/paper/search",
                 params={"query": title, "fields": "citationCount", "limit": 1},
             )
-            data = resp.json()
-            papers = data.get("data", [])
+            resp.raise_for_status()
+            papers = resp.json().get("data", [])
             if papers:
                 count = papers[0].get("citationCount") or 0
-                # Logarithmic normalization: log(1+count)/log(1+10000)
                 return min(1.0, math.log1p(count) / math.log1p(10_000))
     except Exception:
         pass
@@ -90,11 +89,20 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
+_voyage_client: voyageai.AsyncClient | None = None
+
+
+def _get_voyage_client() -> voyageai.AsyncClient:
+    global _voyage_client
+    if _voyage_client is None:
+        _voyage_client = voyageai.AsyncClient(api_key=os.environ["VOYAGE_API_KEY"])
+    return _voyage_client
+
+
 async def embed_texts(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
-    vo = voyageai.AsyncClient(api_key=os.environ["VOYAGE_API_KEY"])
-    result = await vo.embed(texts, model="voyage-3", input_type="document")
+    result = await _get_voyage_client().embed(texts, model="voyage-3", input_type="document")
     return result.embeddings
 
 

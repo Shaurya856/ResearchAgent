@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -67,6 +68,28 @@ def _get_llm():
             streaming=True,
         )
     return _llm
+
+
+def _parse_json(text: str, query: str) -> FinalReport:
+    """Parse the writer's JSON output into FinalReport."""
+    try:
+        data = json.loads(text.strip())
+        sections = [
+            ReportSection(
+                step=s.get("step", ""),
+                claims=[f["claim"] for f in s.get("findings", [])],
+                sources=[f["source"] for f in s.get("findings", []) if f.get("source")],
+            )
+            for s in data.get("sections", [])
+        ]
+        fr_data = data.get("further_research", {})
+        further = (
+            fr_data if isinstance(fr_data, list)
+            else fr_data.get("unresolved_contradictions", []) + fr_data.get("uncovered_steps", [])
+        )
+        return FinalReport(title=data.get("title", query), sections=sections, further_research=further)
+    except Exception:
+        return FinalReport(title=query)
 
 
 def _parse_markdown(text: str, query: str) -> FinalReport:
@@ -154,7 +177,13 @@ async def writer_node(state: ResearchState) -> dict:
     # Invoke with streaming — LangGraph captures tokens via stream_mode="messages"
     response = await llm.ainvoke(messages)
 
-    # Parse streamed output into structured schema (structured output with streaming)
-    final_report = _parse_markdown(response.content, state["query"])
+    # Parse streamed output into FinalReport — strategy depends on format
+    if fmt == "json":
+        final_report = _parse_json(response.content, state["query"])
+    elif fmt == "markdown":
+        final_report = _parse_markdown(response.content, state["query"])
+    else:
+        # HTML: raw content preserved; structured fields not extractable
+        final_report = FinalReport(title=state["query"])
 
     return {"report": response.content, "final_report": final_report}

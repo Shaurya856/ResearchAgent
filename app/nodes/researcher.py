@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import asyncio
 import os
-from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
@@ -129,13 +129,14 @@ async def researcher_node(state: dict) -> Command:
             search_query = f"{query} {topic} {' '.join(active_steps[:2])}"
         results = await provider.search(search_query)
 
-        # Score each result
-        scored: list[tuple[float, SearchResult]] = []
-        for r in results:
-            combined_claim = " ".join(all_claims[:3]) if all_claims else topic
-            s = await score_result(r, combined_claim, query_type, all_sources)
-            scored.append((s, r))
-        scored.sort(key=lambda x: x[0], reverse=True)
+        # Score each result concurrently (fix: was sequential, each awaiting 2 network calls)
+        combined_claim = " ".join(all_claims[:3]) if all_claims else topic
+        scores = await asyncio.gather(
+            *[score_result(r, combined_claim, query_type, all_sources) for r in results]
+        )
+        scored: list[tuple[float, SearchResult]] = sorted(
+            zip(scores, results), key=lambda x: x[0], reverse=True
+        )
         top_results = [r for _, r in scored[:3]]
 
         if top_results:
@@ -191,7 +192,8 @@ async def researcher_node(state: dict) -> Command:
             and gap.sub_topics
         ):
             sub_topics = gap.sub_topics[:min(_MAX_SUB_TOPICS, remaining_spawns)]
-            budget_each = max(0, remaining_spawns - len(sub_topics))
+            # Divide remaining budget among children after accounting for this spawn
+            budget_each = max(0, (remaining_spawns - len(sub_topics)) // len(sub_topics))
 
             # Build partial finding for this node
             partial_claim = "; ".join(all_claims[:3]) if all_claims else f"Research on {topic} — split into sub-topics"
@@ -232,7 +234,7 @@ async def researcher_node(state: dict) -> Command:
                 goto=sends,
             )
 
-        if gap.all_steps_satisfied or iteration == _MAX_LOOP_ITERATIONS - 1:
+        if (gap.all_steps_satisfied and best_score >= _MIN_CREDIBILITY) or iteration == _MAX_LOOP_ITERATIONS - 1:
             break
 
     # Build final finding

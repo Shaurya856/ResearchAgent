@@ -47,10 +47,12 @@ async def _event_generator(request: ResearchRequest) -> AsyncIterator[str]:
         if event_type == "updates":
             serialisable = {}
             for node_name, node_updates in payload.items():
+                if not isinstance(node_updates, dict):
+                    serialisable[node_name] = {"value": str(node_updates)}
+                    continue
                 safe = {}
-                for k, v in (node_updates or {}).items():
+                for k, v in node_updates.items():
                     try:
-                        # Pydantic models → dict so they serialise cleanly
                         v_out = v.model_dump() if hasattr(v, "model_dump") else v
                         json.dumps(v_out, default=str)
                         safe[k] = v_out

@@ -65,12 +65,9 @@ async def aggregator_node(state: ResearchState) -> dict:
         for i, existing in enumerate(deduplicated):
             if not (finding.contradicts or existing.contradicts):
                 continue
-            # Check if they reference each other
-            mentions = (
-                existing.claim[:50] in " ".join(finding.contradicts)
-                or finding.claim[:50] in " ".join(existing.contradicts)
-            )
-            if not mentions:
+            # Either finding explicitly lists the other as a contradiction
+            conflicts = set(finding.contradicts) | set(existing.contradicts)
+            if not conflicts:
                 continue
             conflict_found = True
             score_diff = abs(finding.credibility_score - existing.credibility_score)
